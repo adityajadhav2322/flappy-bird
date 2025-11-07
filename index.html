@@ -1,0 +1,192 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Flappy Auto - index.html</title>
+  <style>
+    :root{--bg:#87CEEB;--ground:#7C4A11;--pipe:#388E3C;--pipe-cap:#2e7d32}
+    html,body{height:100%;margin:0;font-family:Arial,Helvetica,sans-serif;background:linear-gradient(#cfeffd,#87CEEB)}
+    .wrap{max-width:520px;margin:28px auto;padding:16px;background:rgba(255,255,255,0.9);border-radius:12px;box-shadow:0 6px 18px rgba(0,0,0,.12)}
+    header{display:flex;align-items:center;justify-content:space-between;margin-bottom:10px}
+    h1{font-size:20px;margin:0}
+    .controls{display:flex;gap:8px;align-items:center}
+    button{padding:8px 10px;border-radius:8px;border:1px solid rgba(0,0,0,.08);cursor:pointer;background:#fff}
+    button.toggle-on{background:#dff7e0}
+    .hud{display:flex;gap:12px;align-items:center;margin:10px 0}
+    label{font-size:12px}
+    canvas{display:block;border-radius:8px;overflow:hidden;background:var(--bg)}
+    .footer{font-size:12px;color:#444;margin-top:8px}
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <h1>Flappy Auto (index.html)</h1>
+      <div class="controls">
+        <button id="autotoggle">Autopilot: ON</button>
+        <button id="start">Start</button>
+        <button id="reset">Reset</button>
+      </div>
+    </header>
+
+    <div class="hud">
+      <div>Score: <strong id="score">0</strong></div>
+      <div>Best: <strong id="best">0</strong></div>
+      <div style="margin-left:auto;display:flex;align-items:center;gap:6px">
+        <label for="speed">Speed</label>
+        <input id="speed" type="range" min="1" max="6" value="2" />
+      </div>
+    </div>
+
+    <div style="width:480px;margin:0 auto">
+      <canvas id="game" width="480" height="640"></canvas>
+    </div>
+
+    <div class="footer">Controls: Click or Space to flap. A to toggle autopilot. R to restart.</div>
+  </div>
+
+  <script>
+    (function(){
+      const WIDTH = 480, HEIGHT = 640;
+      const GRAVITY = 0.55;
+      const FLAP = -9;
+      const PIPE_GAP = 150;
+      const PIPE_W = 70;
+      const PIPE_FREQ = 90; // base frames
+
+      const canvas = document.getElementById('game');
+      const ctx = canvas.getContext('2d');
+      const scoreEl = document.getElementById('score');
+      const bestEl = document.getElementById('best');
+      const startBtn = document.getElementById('start');
+      const resetBtn = document.getElementById('reset');
+      const autoBtn = document.getElementById('autotoggle');
+      const speedEl = document.getElementById('speed');
+
+      let autopilot = true;
+      let running = false;
+      let score = 0;
+      let best = Number(localStorage.getItem('flappy_best')||0);
+      bestEl.textContent = best;
+
+      const state = {
+        bird: { x:90, y: HEIGHT/2, vy:0, r:12 },
+        pipes: [],
+        frame:0,
+        alive:true
+      };
+
+      function resetState(){
+        state.bird = { x:90, y: HEIGHT/2, vy:0, r:12 };
+        state.pipes = [];
+        state.frame = 0;
+        state.alive = true;
+        score = 0;
+        scoreEl.textContent = score;
+      }
+
+      function spawnPipe(){
+        const top = Math.random()*(HEIGHT-PIPE_GAP-120)+40;
+        state.pipes.push({x: WIDTH+20, top: top, scored:false});
+      }
+
+      function flap(){ if(!state.alive) return; state.bird.vy = FLAP; }
+
+      function gameLoop(){
+        update(); render();
+        if(state.alive) requestAnimationFrame(gameLoop);
+        else running=false;
+      }
+
+      function update(){
+        state.frame++;
+        const speed = Number(speedEl.value);
+        if(state.frame % Math.max(20, Math.floor(PIPE_FREQ/(0.6 + speed*0.2))) === 0) spawnPipe();
+
+        // physics
+        state.bird.vy += GRAVITY;
+        state.bird.y += state.bird.vy;
+
+        // pipes move
+        for(const p of state.pipes) p.x -= speed;
+
+        // remove & score
+        for(let i=state.pipes.length-1;i>=0;i--){
+          const p=state.pipes[i];
+          if(p.x+PIPE_W < -50) state.pipes.splice(i,1);
+          else if(!p.scored && p.x+PIPE_W < state.bird.x){ p.scored=true; score++; scoreEl.textContent = score; }
+        }
+
+        // autopilot simple heuristic
+        if(autopilot && state.alive){
+          const next = state.pipes.find(p => p.x+PIPE_W > state.bird.x-10);
+          let target = HEIGHT/2;
+          if(next) target = next.top + PIPE_GAP/2;
+          const timeTo = Math.max(1, (next ? (next.x - state.bird.x)/Math.max(0.01, speed) : 40));
+          const t = Math.min(10, timeTo);
+          const predicted = state.bird.y + state.bird.vy*t + 0.5*GRAVITY*t*t;
+          if(predicted > target + 8 || (state.bird.vy > 6 && predicted > target - 8)) state.bird.vy = FLAP;
+        }
+
+        // collisions
+        if(state.bird.y + state.bird.r >= HEIGHT-40) state.alive = false;
+        if(state.bird.y - state.bird.r <= 0){ state.bird.y = state.bird.r+1; state.bird.vy = 0; }
+        for(const p of state.pipes){
+          const inX = state.bird.x + state.bird.r > p.x && state.bird.x - state.bird.r < p.x + PIPE_W;
+          if(inX){ if(state.bird.y - state.bird.r < p.top || state.bird.y + state.bird.r > p.top + PIPE_GAP) state.alive = false; }
+        }
+
+        if(!state.alive){ if(score>best){ best = score; localStorage.setItem('flappy_best', best); bestEl.textContent = best; } }
+      }
+
+      function render(){
+        // bg
+        ctx.fillStyle = '#87CEEB'; ctx.fillRect(0,0,WIDTH,HEIGHT);
+        // ground
+        ctx.fillStyle = '#7C4A11'; ctx.fillRect(0, HEIGHT-40, WIDTH, 40);
+        // pipes
+        for(const p of state.pipes){
+          ctx.fillStyle = '#388E3C'; ctx.fillRect(p.x,0,PIPE_W,p.top);
+          ctx.fillRect(p.x,p.top+PIPE_GAP,PIPE_W,HEIGHT-(p.top+PIPE_GAP)-40);
+          ctx.fillStyle = '#2e7d32'; ctx.fillRect(p.x, p.top-8, PIPE_W, 8);
+          ctx.fillRect(p.x, p.top+PIPE_GAP, PIPE_W, 8);
+        }
+        // bird
+        const b = state.bird;
+        ctx.beginPath(); ctx.fillStyle = '#FFEE58'; ctx.arc(b.x,b.y,b.r,0,Math.PI*2); ctx.fill(); ctx.closePath();
+        // wing
+        ctx.beginPath(); const wingY = b.y + Math.sin(state.frame/6)*6; ctx.moveTo(b.x-6,b.y); ctx.lineTo(b.x-18,wingY); ctx.lineTo(b.x-6,b.y+6); ctx.fillStyle='#F57C00'; ctx.fill(); ctx.closePath();
+
+        // HUD
+        ctx.fillStyle = 'rgba(0,0,0,0.6)'; ctx.font = '22px Arial'; ctx.fillText('Score: '+score, 12, 34);
+        ctx.fillText('Best: '+best, 12, 60);
+
+        if(!state.alive){
+          ctx.fillStyle = 'rgba(0,0,0,0.6)'; ctx.fillRect(WIDTH/2-140, HEIGHT/2-60, 280, 120);
+          ctx.fillStyle = '#fff'; ctx.textAlign='center'; ctx.font='26px Arial'; ctx.fillText('Game Over', WIDTH/2, HEIGHT/2-20);
+          ctx.font='18px Arial'; ctx.fillText('Score: '+score, WIDTH/2, HEIGHT/2+6); ctx.fillText('Press R to restart', WIDTH/2, HEIGHT/2+34); ctx.textAlign='start';
+        }
+      }
+
+      // input
+      window.addEventListener('keydown', (e)=>{ if(e.code==='Space') flap(); if(e.code==='KeyA'){ toggleAuto(); } if(e.code==='KeyR') doReset(); });
+      canvas.addEventListener('mousedown', flap);
+
+      startBtn.addEventListener('click', ()=>{ if(!running){ resetState(); running=true; requestAnimationFrame(gameLoop); } });
+      resetBtn.addEventListener('click', doReset);
+      autoBtn.addEventListener('click', toggleAuto);
+
+      function toggleAuto(){ autopilot = !autopilot; autoBtn.textContent = 'Autopilot: '+(autopilot?'ON':'OFF'); autoBtn.classList.toggle('toggle-on', autopilot); }
+      function doReset(){ resetState(); running=false; state.alive=true; scoreEl.textContent=score; drawStart(); }
+
+      function drawStart(){ ctx.fillStyle='#87CEEB'; ctx.fillRect(0,0,WIDTH,HEIGHT); ctx.fillStyle='#7C4A11'; ctx.fillRect(0,HEIGHT-40,WIDTH,40); ctx.fillStyle='#000'; ctx.font='20px Arial'; ctx.fillText('Flappy Auto - Click Start', 18, 48); ctx.font='14px Arial'; ctx.fillText('Click or Space to flap. A to toggle autopilot. R to restart.', 18, 76); }
+
+      // init
+      drawStart();
+      bestEl.textContent = best;
+
+    })();
+  </script>
+</body>
+</html>
